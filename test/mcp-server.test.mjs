@@ -11,7 +11,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SERVER_PATH = path.resolve(__dirname, '..', 'scripts', 'mcp-server.mjs');
 
-function startMockApiServer() {
+function startMockApiServer({ bearerOnly = false } = {}) {
   const requests = [];
   let failProvider = null;
 
@@ -66,8 +66,16 @@ function startMockApiServer() {
         res.end(JSON.stringify({ error: { message: 'Simulated Claude overload' } }));
         return;
       }
-      assert.equal(req.headers['x-api-key'], 'test-claude-key');
       assert.equal(req.headers['anthropic-version'], '2023-06-01');
+      if (bearerOnly) {
+        if (req.headers.authorization !== 'Bearer test-claude-key') {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ error: { message: 'invalid x-api-key' } }));
+          return;
+        }
+      } else {
+        assert.equal(req.headers['x-api-key'], 'test-claude-key');
+      }
       const userText = body.messages?.[0]?.content || '';
       res.end(
         JSON.stringify({
@@ -85,6 +93,11 @@ function startMockApiServer() {
         res.end(JSON.stringify({ error: { message: 'Simulated Gemini error' } }));
         return;
       }
+      if (bearerOnly) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.' } }));
+        return;
+      }
       assert.equal(req.headers['x-goog-api-key'], 'test-gemini-key');
       const userText = body.contents?.[0]?.parts?.[0]?.text || '';
       res.end(
@@ -100,6 +113,19 @@ function startMockApiServer() {
             },
           ],
           usageMetadata: { promptTokenCount: 16, candidatesTokenCount: 32 },
+        })
+      );
+      return;
+    }
+
+    if (req.url === '/v1beta/openai/chat/completions') {
+      assert.equal(req.headers.authorization, 'Bearer test-gemini-key');
+      const lastMsg = body.messages?.[body.messages.length - 1]?.content || '';
+      res.end(
+        JSON.stringify({
+          model: body.model,
+          choices: [{ message: { content: `Gemini bearer reply for: ${lastMsg.slice(0, 60)}` } }],
+          usage: { prompt_tokens: 18, completion_tokens: 36 },
         })
       );
       return;
@@ -354,6 +380,48 @@ test('Supports Content-Length LSP framing and OpenAI chat_completions mode', asy
       arguments: { provider: 'openai', prompt: 'Hello chat completions' },
     });
     assert.match(res.result.content[0].text, /OpenAI chat reply for: Hello chat completions/);
+  } finally {
+    await client.close();
+    await mock.close();
+  }
+});
+
+test('Auto-falls back to Bearer auth for Claude and Gemini and defaults max_tokens to 8192', async () => {
+  const mock = await startMockApiServer({ bearerOnly: true });
+  const client = createMcpClient(
+    {
+      OPENAI_API_KEY: '',
+      ANTHROPIC_API_KEY: 'test-claude-key',
+      ANTHROPIC_BASE_URL: mock.baseUrl,
+      GEMINI_API_KEY: 'test-gemini-key',
+      GEMINI_BASE_URL: mock.baseUrl,
+      GOOGLE_API_KEY: '',
+      MULTI_LLM_ENV_FILE: path.join(os.tmpdir(), 'non-existent-multi-llm-file.env'),
+    },
+    'ndjson'
+  );
+
+  try {
+    await client.request('initialize', { protocolVersion: '2025-03-26' });
+    client.notify('notifications/initialized');
+
+    const res = await client.request('tools/call', {
+      name: 'ask_all',
+      arguments: { prompt: 'Test proxy bearer fallback' },
+    });
+    assert.equal(res.result.isError, undefined);
+    const text = res.result.content[0].text;
+    assert.match(text, /Claude reply for: Test proxy bearer fallback/);
+    assert.match(text, /Gemini bearer reply for: Test proxy bearer fallback/);
+
+    const claudeBearerReq = mock.requests.find(
+      (r) => r.url === '/v1/messages' && r.headers.authorization === 'Bearer test-claude-key'
+    );
+    const geminiBearerReq = mock.requests.find((r) => r.url === '/v1beta/openai/chat/completions');
+    assert.ok(claudeBearerReq, 'Expected Claude to retry with Authorization: Bearer');
+    assert.ok(geminiBearerReq, 'Expected Gemini to fall back to OpenAI-compatible Bearer endpoint');
+    assert.equal(claudeBearerReq.body.max_tokens, 8192);
+    assert.equal(geminiBearerReq.body.max_tokens, 8192);
   } finally {
     await client.close();
     await mock.close();

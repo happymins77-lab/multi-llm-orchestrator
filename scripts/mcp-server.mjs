@@ -67,7 +67,7 @@ export const TOOLS = [
           type: 'integer',
           minimum: 1,
           maximum: 65536,
-          description: 'Optional maximum output tokens (default: 4096).',
+          description: 'Optional maximum output tokens (default: 8192).',
         },
         temperature: {
           type: 'number',

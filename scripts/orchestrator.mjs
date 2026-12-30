@@ -196,7 +196,7 @@ export async function handleCrossReview(args, baseEnv = process.env) {
         prompt: promptParts.join('\n\n'),
         context: draft,
         model: modelOverrides[id],
-        maxTokens: args.max_tokens || 4096,
+        maxTokens: args.max_tokens,
       };
     },
     baseEnv
@@ -255,7 +255,7 @@ export async function handleCouncil(args, baseEnv = process.env) {
       prompt: question,
       context: args.context,
       model: modelOverrides[id],
-      maxTokens: args.max_tokens || 3072,
+      maxTokens: args.max_tokens,
     }),
     baseEnv
   );
@@ -293,7 +293,7 @@ export async function handleCouncil(args, baseEnv = process.env) {
         prompt: `Original question:\n${question}\n\nBelow are all Round 1 proposals (including yours). Review them and give your refined final position.`,
         context: peerDigest,
         model: modelOverrides[id],
-        maxTokens: args.max_tokens || 3072,
+        maxTokens: args.max_tokens,
       }),
       baseEnv
     );
@@ -334,7 +334,7 @@ export async function handleCouncil(args, baseEnv = process.env) {
         prompt: `Original question:\n${question}\n\nSynthesize the council responses below into one decisive recommendation.`,
         context: finalDigest,
         model: modelOverrides[chair],
-        maxTokens: args.max_tokens || 3072,
+        maxTokens: args.max_tokens,
       },
       baseEnv
     );

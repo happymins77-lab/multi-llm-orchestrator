@@ -95,8 +95,11 @@ agy mcp add multi-llm -- node ~/tools/multi-llm-orchestrator/scripts/mcp-server.
 | `OPENAI_API_MODE` | 자동 (`responses` / `chat_completions`) | 공식 OpenAI는 `responses`, 커스텀 Base URL은 `chat_completions` 자동 선택 |
 | `ANTHROPIC_API_KEY` | (없음) | Anthropic Claude API 키 |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-6` | 기본 Claude 모델 (예: `claude-opus-5-6`, `claude-haiku-5-5`) |
+| `ANTHROPIC_AUTH_MODE` | `auto` | 인증 헤더 모드 (`auto`: `x-api-key` 실패 시 `Authorization: Bearer` 자동 폴백 / `x-api-key` / `bearer`) |
 | `GEMINI_API_KEY` | (없음) | Google AI Studio Gemini API 키 (`GOOGLE_API_KEY`도 인식) |
 | `GEMINI_MODEL` | `gemini-helium` | 기본 Gemini 모델 (예: `gemini-4-carbon`, `gemini-3.8-flash`) |
+| `GEMINI_API_MODE` | `auto` | API 호출 모드 (`auto`: 네이티브 `x-goog-api-key` 실패 시 OpenAI 호환 `Bearer` 자동 폴백 / `native` / `openai_compat`) |
+| `DEFAULT_MAX_TOKENS` | `8192` | 기본 최대 출력 토큰 (추론/Thinking 모델 출력 잘림 방지) |
 | `REQUEST_TIMEOUT_MS` | `120000` | 개별 모델 요청 타임아웃 (밀리초) |
 
 ---

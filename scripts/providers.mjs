@@ -13,6 +13,8 @@ export const DEFAULT_MODELS = {
   gemini: 'gemini-helium',
 };
 
+export const DEFAULT_MAX_TOKENS = 8192;
+
 export const PROVIDER_LABELS = {
   openai: 'ChatGPT (OpenAI)',
   claude: 'Claude (Anthropic)',
@@ -109,10 +111,15 @@ export function loadEffectiveEnv(baseEnv = process.env) {
 export function getProviderConfigs(baseEnv = process.env) {
   const { env, loadedFiles, candidatePaths } = loadEffectiveEnv(baseEnv);
   const timeoutMs = Number(env.REQUEST_TIMEOUT_MS) > 0 ? Number(env.REQUEST_TIMEOUT_MS) : 120000;
+  const defaultMaxTokens =
+    Number(env.DEFAULT_MAX_TOKENS) > 0 ? Number(env.DEFAULT_MAX_TOKENS) : DEFAULT_MAX_TOKENS;
 
   const openaiBaseUrl = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const isOfficialOpenAI = /^https:\/\/api\.openai\.com(\/|$)/i.test(openaiBaseUrl);
   const openaiApiMode = (env.OPENAI_API_MODE || (isOfficialOpenAI ? 'responses' : 'chat_completions')).toLowerCase();
+
+  const claudeAuthMode = (env.ANTHROPIC_AUTH_MODE || 'auto').toLowerCase();
+  const geminiApiMode = (env.GEMINI_API_MODE || 'auto').toLowerCase();
 
   const providers = {
     openai: {
@@ -132,6 +139,7 @@ export function getProviderConfigs(baseEnv = process.env) {
       apiKey: env.ANTHROPIC_API_KEY || '',
       model: env.ANTHROPIC_MODEL || DEFAULT_MODELS.claude,
       baseUrl: (env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/+$/, ''),
+      authMode: claudeAuthMode,
       envVar: 'ANTHROPIC_API_KEY',
     },
     gemini: {
@@ -141,11 +149,12 @@ export function getProviderConfigs(baseEnv = process.env) {
       apiKey: env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '',
       model: env.GEMINI_MODEL || DEFAULT_MODELS.gemini,
       baseUrl: (env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, ''),
+      apiMode: geminiApiMode,
       envVar: 'GEMINI_API_KEY',
     },
   };
 
-  return { providers, timeoutMs, loadedFiles, candidatePaths };
+  return { providers, timeoutMs, defaultMaxTokens, loadedFiles, candidatePaths };
 }
 
 function buildUserContent(prompt, context) {
@@ -203,10 +212,10 @@ function extractOpenAIResponsesText(data) {
   return chunks.join('\n').trim();
 }
 
-async function callOpenAI(cfg, opts, timeoutMs) {
+async function callOpenAI(cfg, opts, timeoutMs, defaultMaxTokens) {
   const model = opts.model || cfg.model;
   const userText = buildUserContent(opts.prompt, opts.context);
-  const maxTokens = opts.maxTokens || 4096;
+  const maxTokens = opts.maxTokens || defaultMaxTokens;
 
   if (cfg.apiMode === 'responses') {
     const body = {
@@ -285,30 +294,55 @@ async function callOpenAI(cfg, opts, timeoutMs) {
   };
 }
 
-async function callClaude(cfg, opts, timeoutMs) {
+async function callClaude(cfg, opts, timeoutMs, defaultMaxTokens) {
   const model = opts.model || cfg.model;
   const userText = buildUserContent(opts.prompt, opts.context);
   const body = {
     model,
-    max_tokens: opts.maxTokens || 4096,
+    max_tokens: opts.maxTokens || defaultMaxTokens,
     messages: [{ role: 'user', content: userText }],
   };
   if (opts.system) body.system = opts.system;
   if (typeof opts.temperature === 'number') body.temperature = opts.temperature;
 
-  const data = await fetchJsonWithTimeout(
-    `${cfg.baseUrl}/v1/messages`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': cfg.apiKey,
-        'anthropic-version': '2023-06-01',
+  const serializedBody = JSON.stringify(body);
+  const postClaude = (useBearer) => {
+    const headers = {
+      'Content-Type': 'application/json',
+      'anthropic-version': '2023-06-01',
+    };
+    if (useBearer) {
+      headers.Authorization = `Bearer ${cfg.apiKey}`;
+    } else {
+      headers['x-api-key'] = cfg.apiKey;
+    }
+    return fetchJsonWithTimeout(
+      `${cfg.baseUrl}/v1/messages`,
+      {
+        method: 'POST',
+        headers,
+        body: serializedBody,
       },
-      body: JSON.stringify(body),
-    },
-    timeoutMs
-  );
+      timeoutMs
+    );
+  };
+
+  let data;
+  if (cfg.authMode === 'bearer') {
+    data = await postClaude(true);
+  } else if (cfg.authMode === 'x-api-key') {
+    data = await postClaude(false);
+  } else {
+    try {
+      data = await postClaude(false);
+    } catch (err) {
+      if (err.status === 401) {
+        data = await postClaude(true);
+      } else {
+        throw err;
+      }
+    }
+  }
 
   const text = Array.isArray(data?.content)
     ? data.content
@@ -332,55 +366,119 @@ async function callClaude(cfg, opts, timeoutMs) {
   };
 }
 
-async function callGemini(cfg, opts, timeoutMs) {
+async function callGemini(cfg, opts, timeoutMs, defaultMaxTokens) {
   const model = opts.model || cfg.model;
   const userText = buildUserContent(opts.prompt, opts.context);
-  const body = {
-    contents: [{ role: 'user', parts: [{ text: userText }] }],
-    generationConfig: {
-      maxOutputTokens: opts.maxTokens || 4096,
-    },
-  };
-  if (opts.system) {
-    body.systemInstruction = { parts: [{ text: opts.system }] };
-  }
-  if (typeof opts.temperature === 'number') {
-    body.generationConfig.temperature = opts.temperature;
-  }
+  const maxTokens = opts.maxTokens || defaultMaxTokens;
 
-  const encodedModel = encodeURIComponent(model);
-  const data = await fetchJsonWithTimeout(
-    `${cfg.baseUrl}/v1beta/models/${encodedModel}:generateContent`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': cfg.apiKey,
+  const callNative = async () => {
+    const body = {
+      contents: [{ role: 'user', parts: [{ text: userText }] }],
+      generationConfig: {
+        maxOutputTokens: maxTokens,
       },
-      body: JSON.stringify(body),
-    },
-    timeoutMs
-  );
+    };
+    if (opts.system) {
+      body.systemInstruction = { parts: [{ text: opts.system }] };
+    }
+    if (typeof opts.temperature === 'number') {
+      body.generationConfig.temperature = opts.temperature;
+    }
 
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const text = parts
-    .filter((part) => typeof part?.text === 'string' && !part.thought)
-    .map((part) => part.text)
-    .join('\n')
-    .trim();
+    const encodedModel = encodeURIComponent(model);
+    const data = await fetchJsonWithTimeout(
+      `${cfg.baseUrl}/v1beta/models/${encodedModel}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cfg.apiKey,
+        },
+        body: JSON.stringify(body),
+      },
+      timeoutMs
+    );
 
-  return {
-    provider: 'gemini',
-    label: cfg.label,
-    model,
-    text: text || '(empty response)',
-    usage: data.usageMetadata
-      ? {
-          inputTokens: data.usageMetadata.promptTokenCount ?? null,
-          outputTokens: data.usageMetadata.candidatesTokenCount ?? null,
-        }
-      : null,
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const text = parts
+      .filter((part) => typeof part?.text === 'string' && !part.thought)
+      .map((part) => part.text)
+      .join('\n')
+      .trim();
+
+    return {
+      provider: 'gemini',
+      label: cfg.label,
+      model,
+      text: text || '(empty response)',
+      usage: data.usageMetadata
+        ? {
+            inputTokens: data.usageMetadata.promptTokenCount ?? null,
+            outputTokens: data.usageMetadata.candidatesTokenCount ?? null,
+          }
+        : null,
+    };
   };
+
+  const callOpenAICompat = async () => {
+    const messages = [];
+    if (opts.system) messages.push({ role: 'system', content: opts.system });
+    messages.push({ role: 'user', content: userText });
+
+    const body = {
+      model,
+      messages,
+      max_tokens: maxTokens,
+    };
+    if (typeof opts.temperature === 'number') body.temperature = opts.temperature;
+
+    const data = await fetchJsonWithTimeout(
+      `${cfg.baseUrl}/v1beta/openai/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify(body),
+      },
+      timeoutMs
+    );
+
+    const text = data?.choices?.[0]?.message?.content?.trim?.() || '';
+    return {
+      provider: 'gemini',
+      label: cfg.label,
+      model: data.model || model,
+      text: text || '(empty response)',
+      usage: data.usage
+        ? {
+            inputTokens: data.usage.prompt_tokens ?? null,
+            outputTokens: data.usage.completion_tokens ?? null,
+          }
+        : null,
+    };
+  };
+
+  if (cfg.apiMode === 'openai_compat') {
+    return callOpenAICompat();
+  }
+  if (cfg.apiMode === 'native') {
+    return callNative();
+  }
+
+  try {
+    return await callNative();
+  } catch (err) {
+    const isAuthOrKeyError =
+      err.status === 401 ||
+      err.status === 403 ||
+      (err.status === 400 && /api key/i.test(err.message));
+    if (isAuthOrKeyError) {
+      return callOpenAICompat();
+    }
+    throw err;
+  }
 }
 
 export async function invokeProvider(providerId, opts, baseEnv = process.env) {
@@ -389,7 +487,7 @@ export async function invokeProvider(providerId, opts, baseEnv = process.env) {
     throw new Error(`Unknown provider "${providerId}". Use one of: ${PROVIDER_IDS.join(', ')}.`);
   }
 
-  const { providers, timeoutMs, candidatePaths } = getProviderConfigs(baseEnv);
+  const { providers, timeoutMs, defaultMaxTokens, candidatePaths } = getProviderConfigs(baseEnv);
   const cfg = providers[normalized];
   if (!cfg.enabled) {
     throw new Error(
@@ -401,11 +499,11 @@ export async function invokeProvider(providerId, opts, baseEnv = process.env) {
   const startedAt = Date.now();
   let result;
   if (normalized === 'openai') {
-    result = await callOpenAI(cfg, opts, timeoutMs);
+    result = await callOpenAI(cfg, opts, timeoutMs, defaultMaxTokens);
   } else if (normalized === 'claude') {
-    result = await callClaude(cfg, opts, timeoutMs);
+    result = await callClaude(cfg, opts, timeoutMs, defaultMaxTokens);
   } else {
-    result = await callGemini(cfg, opts, timeoutMs);
+    result = await callGemini(cfg, opts, timeoutMs, defaultMaxTokens);
   }
 
   return {
