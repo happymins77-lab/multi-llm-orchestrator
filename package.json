@@ -1,0 +1,15 @@
+{
+  "name": "multi-llm-orchestrator",
+  "version": "1.0.0",
+  "description": "Zero-dependency Node.js MCP server and Antigravity plugin for orchestrating ChatGPT (OpenAI), Claude (Anthropic), and Gemini.",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node scripts/mcp-server.mjs",
+    "setup": "node scripts/setup-keys.mjs",
+    "test": "node --test test/mcp-server.test.mjs"
+  },
+  "license": "MIT"
+}

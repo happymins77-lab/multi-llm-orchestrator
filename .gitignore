@@ -1,0 +1,10 @@
+# Local secret files (never commit API keys)
+.env
+.env.local
+.env.*.local
+*.secret
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+node_modules/

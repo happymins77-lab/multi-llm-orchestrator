@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "multi-llm-orchestrator",
+  "displayName": "Multi-LLM Orchestrator",
+  "version": "1.0.0",
+  "description": "Orchestrate ChatGPT (OpenAI), Claude (Anthropic), and Gemini in parallel via a zero-dependency local Node.js MCP server.",
+  "suggestedPrompts": [
+    "Check which AI providers are active in multi-llm-orchestrator",
+    "Use multi-llm-orchestrator to cross-review my current git diff with ChatGPT, Claude, and Gemini",
+    "Run a 2-round council across ChatGPT, Claude, and Gemini on this architecture decision"
+  ],
+  "author": {
+    "name": "happymins77-lab",
+    "url": "https://github.com/happymins77-lab"
+  },
+  "homepage": "https://github.com/happymins77-lab/multi-llm-orchestrator",
+  "repository": "https://github.com/happymins77-lab/multi-llm-orchestrator",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "orchestration",
+    "openai",
+    "chatgpt",
+    "claude",
+    "gemini",
+    "multi-model"
+  ]
+}
